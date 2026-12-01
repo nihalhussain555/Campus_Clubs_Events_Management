@@ -112,6 +112,7 @@ const test = async (name, fn) => {
   } catch (error) {
     results.push(['FAIL', name]);
     console.log(`  FAIL ${name}\n       ${error.message.split('\n')[0]}`);
+    if (process.env.DEBUG_TESTS) console.error(error.message);
   }
 };
 
@@ -4188,6 +4189,276 @@ await test('the answer step is rate limited per address', async () => {
 
   assert.equal(blocked.status, 429, 'the answer step let a sixth guess through');
   assert.match(blocked.data.message, /too many answer attempts/i, blocked.data.message);
+});
+
+// ------------------------------------------------ club performance analytics
+
+const MembershipLog = (await import('../models/MembershipLog.js')).default;
+const FeedbackModel = (await import('../models/Feedback.js')).default;
+
+const leader2 = await makeUser('Rita Runsclub', 'rita@test.dev', 'club_leader');
+
+const clubBRes = await call('POST', '/clubs', {
+  token: admin.token,
+  body: { clubName: 'Analytics Test Club', description: 'scoring fixture' },
+});
+const clubBId = clubBRes.data.club._id;
+
+await call('POST', `/clubs/${clubBId}/join`, { token: leader2.token });
+await call('PUT', `/clubs/${clubBId}/transfer-admin`, {
+  token: admin.token,
+  body: { userId: leader2.id },
+});
+
+const pastEventRes = await call('POST', '/events', {
+  token: leader2.token,
+  body: {
+    title: 'Closed Show',
+    description: 'already happened',
+    date: past(48),
+    endDate: past(40),
+    club: clubBId,
+  },
+});
+const pastEventId = pastEventRes.data.event?._id;
+
+await Event.findByIdAndUpdate(pastEventId, {
+  $addToSet: { registeredStudents: student.id },
+});
+
+await call('POST', `/events/${pastEventId}/attendance`, {
+  token: leader2.token,
+  body: { userId: student.id },
+});
+
+await test('joining a club records a membership log entry', async () => {
+  assert.ok(
+    await MembershipLog.exists({
+      club: clubBId,
+      user: leader2.id,
+      action: 'joined',
+    }),
+    'the founder join was not logged'
+  );
+});
+
+await test('attendees can rate a finished event, others cannot', async () => {
+  const upcoming = await call('POST', '/feedback', {
+    token: student.token,
+    body: { eventId, rating: 5 },
+  });
+  assert.equal(upcoming.status, 400, 'a future event was rateable');
+  assert.match(upcoming.data.message, /after it has ended/i);
+
+  const ok = await call('POST', '/feedback', {
+    token: student.token,
+    body: { eventId: pastEventId, rating: 4, comment: 'Nice' },
+  });
+  assert.equal(ok.status, 201, ok.data?.message);
+
+  const notAttended = await call('POST', '/feedback', {
+    token: other.token,
+    body: { eventId: pastEventId, rating: 1 },
+  });
+  assert.equal(notAttended.status, 403, 'a non-attendee rated an event');
+
+  const badRating = await call('POST', '/feedback', {
+    token: student.token,
+    body: { eventId: pastEventId, rating: 7 },
+  });
+  assert.equal(badRating.status, 400);
+});
+
+await test('re-rating updates the existing feedback instead of duplicating', async () => {
+  const again = await call('POST', '/feedback', {
+    token: student.token,
+    body: { eventId: pastEventId, rating: 5 },
+  });
+  assert.equal(again.status, 201, again.data?.message);
+
+  const rows = await FeedbackModel.find({ event: pastEventId, user: student.id });
+  assert.equal(rows.length, 1, 'duplicate feedback rows were created');
+  assert.equal(rows[0].rating, 5, 'the re-rate did not update the rating');
+
+  const mine = await call('GET', '/feedback/mine', { token: student.token });
+  assert.equal(mine.status, 200);
+  assert.equal(mine.data.feedback.length, 1);
+});
+
+await test('analytics endpoints require a session', async () => {
+  const anon = await call('GET', '/analytics/rankings');
+  assert.equal(anon.status, 401);
+});
+
+await test('students get public rankings without internal metrics', async () => {
+  const { status, data } = await call('GET', '/analytics/public', {
+    token: student.token,
+  });
+  assert.equal(status, 200);
+
+  const row = data.ranking.find((r) => r.clubId === String(clubBId));
+  assert.ok(row, 'the fixture club is missing from public rankings');
+  assert.ok(
+    typeof row.score === 'number',
+    `score not a number: ${JSON.stringify(row).slice(0, 300)}`
+  );
+  assert.ok(!('metrics' in row), 'public ranking leaked internal metrics');
+
+  const denied = await call('GET', '/analytics/rankings', {
+    token: other.token,
+  });
+  // NB: `student` was promoted to club_leader by the transfer fixture above.
+  assert.equal(denied.status, 403);
+});
+
+await test('admin rankings score clubs and sort by score', async () => {
+  const { status, data } = await call('GET', '/analytics/rankings', {
+    token: admin.token,
+  });
+  assert.equal(status, 200);
+  assert.ok(Array.isArray(data.ranking));
+
+  const row = data.ranking.find((r) => r.clubId === String(clubBId));
+  assert.ok(row.metrics, 'admin cannot see club internals');
+  assert.equal(row.metrics.eventsCompleted, 1);
+  assert.equal(row.metrics.attendanceSessions, 1);
+  assert.equal(row.metrics.feedbackCount, 1);
+
+  const scores = data.ranking
+    .filter((r) => r.score != null)
+    .map((r) => r.score);
+  for (let i = 1; i < scores.length; i += 1) {
+    assert.ok(scores[i - 1] >= scores[i], 'ranking is not sorted by score');
+  }
+});
+
+await test('a club leader sees internals only for clubs they run', async () => {
+  const { status, data } = await call('GET', '/analytics/rankings', {
+    token: leader2.token,
+  });
+  assert.equal(status, 200);
+
+  const own = data.ranking.find((r) => r.clubId === String(clubBId));
+  const foreign = data.ranking.find((r) => r.clubId === String(clubId));
+
+  assert.ok(own.metrics, 'leader cannot see their own club internals');
+  assert.ok(
+    !foreign || !('metrics' in foreign),
+    'leader can see another club internals'
+  );
+});
+
+await test('club detail analytics are owner/admin gated', async () => {
+  const byStudent = await call('GET', `/analytics/clubs/${clubBId}`, {
+    token: other.token,
+  });
+  assert.equal(byStudent.status, 403);
+
+  const byForeignLeader = await call('GET', `/analytics/clubs/${clubBId}`, {
+    token: leader.token,
+  });
+  assert.equal(byForeignLeader.status, 403);
+
+  const byOwner = await call('GET', `/analytics/clubs/${clubBId}`, {
+    token: leader2.token,
+  });
+  assert.equal(byOwner.status, 200, byOwner.data?.message);
+  assert.equal(byOwner.data.subject.clubId, String(clubBId));
+  assert.ok(byOwner.data.standing.rank >= 1);
+  assert.equal(byOwner.data.feedback.length, 1);
+  assert.ok(Array.isArray(byOwner.data.growth));
+  assert.ok(byOwner.data.charts.monthlyParticipation.length > 0);
+});
+
+await test('analytics filter input is validated', async () => {
+  const badSemester = await call('GET', '/analytics/rankings?semester=winter', {
+    token: admin.token,
+  });
+  assert.equal(badSemester.status, 400);
+
+  const badDate = await call('GET', '/analytics/rankings?from=01-01-2026', {
+    token: admin.token,
+  });
+  assert.equal(badDate.status, 400);
+
+  const badIds = await call(
+    `GET`,
+    `/analytics/clubs/not-an-id`,
+    { token: admin.token }
+  );
+  assert.equal(badIds.status, 400);
+});
+
+await test('semester filter resolves to a real window', async () => {
+  const { status, data } = await call(
+    'GET',
+    '/analytics/rankings?semester=fall&academicYear=2026',
+    { token: admin.token }
+  );
+  assert.equal(status, 200);
+  assert.equal(data.window.from.slice(0, 10), '2026-09-01');
+  assert.equal(data.window.to.slice(0, 10), '2027-01-01');
+});
+
+await test('csv export downloads with the ranking header', async () => {
+  const { status, type, data } = await call('GET', '/analytics/export/csv', {
+    token: admin.token,
+  });
+  assert.equal(status, 200);
+  assert.match(type, /text\/csv/);
+
+  const firstLine = String(data).split('\r\n')[0];
+  assert.match(firstLine, /^rank,club,category,score/);
+});
+
+await test('pdf exports produce real PDFs', async () => {
+  const noParams = await call('GET', '/analytics/export/pdf?type=semester', {
+    token: admin.token,
+  });
+  assert.equal(noParams.status, 400, 'semester PDF without params was served');
+
+  const clubPdf = await call(
+    'GET',
+    `/analytics/export/pdf?type=club&clubId=${clubBId}`,
+    { token: leader2.token }
+  );
+  assert.equal(clubPdf.status, 200);
+  assert.match(clubPdf.type, /application\/pdf/);
+  const clubBytes = Buffer.from(clubPdf.data);
+  assert.equal(clubBytes.subarray(0, 5).toString(), '%PDF-');
+
+  const foreignClub = await call(
+    'GET',
+    `/analytics/export/pdf?type=club&clubId=${clubId}`,
+    { token: leader2.token }
+  );
+  assert.equal(foreignClub.status, 403, 'leader exported a foreign club PDF');
+
+  const semesterPdf = await call(
+    'GET',
+    '/analytics/export/pdf?type=semester&semester=fall&academicYear=2026',
+    { token: admin.token }
+  );
+  assert.equal(semesterPdf.status, 200);
+  assert.equal(
+    Buffer.from(semesterPdf.data).subarray(0, 5).toString(),
+    '%PDF-'
+  );
+});
+
+await test('leaving a club logs the departure', async () => {
+  const joiner = await makeUser('Wanda Waivers', 'wanda@test.dev');
+  await call('POST', `/clubs/${clubBId}/join`, { token: joiner.token });
+  await call('POST', `/clubs/${clubBId}/leave`, { token: joiner.token });
+
+  assert.ok(
+    await MembershipLog.exists({
+      club: clubBId,
+      user: joiner.id,
+      action: 'left',
+    }),
+    'the departure was not logged'
+  );
 });
 
 // ---------------------------------------------------------------- summary

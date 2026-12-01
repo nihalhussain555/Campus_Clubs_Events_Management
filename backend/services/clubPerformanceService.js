@@ -836,12 +836,14 @@ const quickMetrics = (club, data, now) => {
 };
 
 /**
- * Everything one club's detail analytics page needs: its scored row, monthly
- * series, member growth, recent feedback and roster breakdown.
+ * Everything one club's detail analytics page needs. The scored row comes from
+ * the same peer-normalised campus report the rankings use, so a club's number
+ * never changes between the ranking table and its own detail page.
  */
 export const clubDetailReport = async (clubId, opts) => {
-  const report = await performanceReport({ ...opts, clubIds: [clubId] });
-  const row = report.ranking[0] || null;
+  const { category = null } = opts || {};
+  const report = await performanceReport({ ...opts, category });
+  const row = report.ranking.find((r) => r.clubId === String(clubId)) || null;
 
   if (!row) return null;
 
@@ -872,37 +874,44 @@ export const clubDetailReport = async (clubId, opts) => {
     .limit(50)
     .lean();
 
-  // Campus-wide ranking position of this club, regardless of the current filter.
-  const campusData = await buildWindow({
-    from: new Date(report.window.from),
-    to: new Date(report.window.to),
-    category: null,
-    clubIds: null
-  });
-  const campusNow = new Date();
-  const campusPeaks = peerPeaksFor(
-    campusData.clubs.map((c) => ({
-      metrics: quickMetrics(c, campusData, campusNow)
+  // Club-scoped charts derived from the scored row's own monthly series.
+  const charts = {
+    monthlyParticipation: row.months.map((m) => ({
+      month: m.month,
+      attended: m.attended,
+      eventsCompleted: m.eventsCompleted
+    })),
+    memberGrowth: growth,
+    registrationVsAttendance: row.months.map((m) => ({
+      month: m.month,
+      registered: m.registered,
+      attended: m.attended
+    })),
+    eventCompletion: {
+      completed: row.metrics.eventsCompleted,
+      cancelled: row.metrics.eventsCancelled,
+      upcoming: row.metrics.eventsUpcoming
+    },
+    engagementTrend: row.months.map((m) => ({
+      month: m.month,
+      activeMembers: m.activeMembers
+    })),
+    satisfactionTrend: row.months.map((m) => ({
+      month: m.month,
+      count: m.feedbackCount,
+      avgRating: m.avgRating
+    })),
+    activityTrend: row.months.map((m) => ({
+      month: m.month,
+      events: m.eventsPlanned,
+      cancelled: m.eventsCancelled
     }))
-  );
-  const campusScored = campusData.clubs
-    .map((c) =>
-      scoreClub(
-        c,
-        campusData,
-        new Date(report.window.to),
-        report.window.months,
-        campusPeaks
-      )
-    )
-    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-  const campusRank = campusScored.findIndex((r) => r.clubId === String(clubId));
-  const campusMeasuredCount = campusScored.filter(
-    (r) => r.score != null
-  ).length;
+  };
 
   return {
     ...report,
+    subject: row,
+    charts,
     club: {
       id: String(club._id),
       name: club.clubName,
@@ -923,12 +932,11 @@ export const clubDetailReport = async (clubId, opts) => {
       eventDate: f.event?.date || null,
       createdAt: f.createdAt
     })),
-    campusStanding: {
-      rank: campusRank >= 0 && campusScored[campusRank]?.score != null
-        ? campusRank + 1
-        : null,
-      totalRanked: campusMeasuredCount,
-      score: campusRank >= 0 ? campusScored[campusRank]?.score ?? null : null
+    standing: {
+      rank: row.rank,
+      totalRanked: report.ranking.filter((r) => r.score != null).length,
+      score: row.score,
+      scope: category ? `category: ${category}` : 'campus-wide'
     }
   };
 };

@@ -24,6 +24,8 @@ const Certificates = lazy(() => import('./pages/Certificates'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Calendar = lazy(() => import('./pages/Calendar'));
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
+const ClubAnalytics = lazy(() => import('./pages/ClubAnalytics'));
+const ClubDetailAnalytics = lazy(() => import('./pages/ClubDetailAnalytics'));
 const Help = lazy(() => import('./pages/Help'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
@@ -112,6 +114,20 @@ function App() {
           <Route path="/leaderboard" element={
             <ProtectedRoute>
               <Leaderboard />
+            </ProtectedRoute>
+          } />
+
+          {/* Club performance. Routed for every role; the server decides
+              whether a caller sees public rankings or full internals. */}
+          <Route path="/analytics" element={
+            <ProtectedRoute>
+              <ClubAnalytics />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/analytics/club/:id" element={
+            <ProtectedRoute>
+              <ClubDetailAnalytics />
             </ProtectedRoute>
           } />
 

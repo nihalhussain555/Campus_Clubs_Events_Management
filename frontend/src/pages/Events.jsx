@@ -8,7 +8,9 @@ import {
   Search,
   CheckCircle,
   Clock,
-  QrCode
+  QrCode,
+  Star,
+  X
 } from 'lucide-react';
 
 import Navbar from '../components/Navbar';
@@ -23,7 +25,7 @@ import EventCheckInDesk from '../components/EventCheckInDesk';
 import AddToCalendar from '../components/AddToCalendar';
 import ExternalEvents from './ExternalEvents';
 
-import { clubAPI, eventAPI } from '../services/api';
+import { clubAPI, eventAPI, feedbackAPI } from '../services/api';
 import { withInstantTimes } from '../utils/eventTime';
 import { statusLabel as getEventStatus } from '../utils/eventStatus';
 import { ACTIVITY_OPTIONS } from '../utils/activityTypes';
@@ -61,6 +63,26 @@ const Events = () => {
   // Destructive action waiting for confirmation
   const [pendingAction, setPendingAction] =
     useState(null);
+
+  // Event feedback: attended-but-unrated events, the student's own ratings
+  // keyed by event, and the rate modal's target.
+  const [pendingFeedback, setPendingFeedback] =
+    useState([]);
+
+  const [myFeedbackByEvent, setMyFeedbackByEvent] =
+    useState({});
+
+  const [rateTarget, setRateTarget] =
+    useState(null);
+
+  const [ratingValue, setRatingValue] =
+    useState(0);
+
+  const [ratingComment, setRatingComment] =
+    useState('');
+
+  const [submittingRating, setSubmittingRating] =
+    useState(false);
 
   const [currentPage, setCurrentPage] =
     useState(1);
@@ -151,7 +173,99 @@ const Events = () => {
   useEffect(() => {
     fetchEvents();
     fetchClubs();
+    refreshFeedbackLists();
   }, []);
+
+
+  // =====================================================
+  // EVENT FEEDBACK (1-5 stars, attendance-gated)
+  // =====================================================
+
+  const refreshFeedbackLists = () => {
+    feedbackAPI
+      .pending()
+      .then(({ data }) => setPendingFeedback(data.events || []))
+      .catch(() => setPendingFeedback([]));
+
+    feedbackAPI
+      .mine()
+      .then(({ data }) => {
+        const map = {};
+
+        for (const f of data.feedback || []) {
+          const eventId = String(f.event?._id || f.event);
+          map[eventId] = {
+            id: f._id,
+            rating: f.rating,
+            comment: f.comment || ''
+          };
+        }
+
+        setMyFeedbackByEvent(map);
+      })
+      .catch(() => setMyFeedbackByEvent({}));
+  };
+
+  const openRating = (event) => {
+    const existing =
+      myFeedbackByEvent[String(event._id || event.id)];
+
+    setRateTarget(event);
+    setRatingValue(existing?.rating || 0);
+    setRatingComment(existing?.comment || '');
+  };
+
+  const submitRating = async () => {
+    if (!ratingValue) {
+      setToast({
+        message: 'Pick a star rating first',
+        type: 'info'
+      });
+      return;
+    }
+
+    setSubmittingRating(true);
+
+    try {
+      await feedbackAPI.submit({
+        eventId: rateTarget._id || rateTarget.id,
+        rating: ratingValue,
+        comment: ratingComment.trim() || undefined
+      });
+
+      setToast({
+        message: 'Thanks! Your rating was recorded.',
+        type: 'success'
+      });
+
+      setMyFeedbackByEvent((map) => ({
+        ...map,
+        [String(rateTarget._id || rateTarget.id)]: {
+          id: null,
+          rating: ratingValue,
+          comment: ratingComment.trim()
+        }
+      }));
+
+      setPendingFeedback((list) =>
+        list.filter(
+          (e) =>
+            String(e._id) !== String(rateTarget._id || rateTarget.id)
+        )
+      );
+
+      setRateTarget(null);
+    } catch (err) {
+      setToast({
+        message:
+          err.response?.data?.message ||
+          'Could not save your rating. Try again.',
+        type: 'error'
+      });
+    } finally {
+      setSubmittingRating(false);
+    }
+  };
 
 
   // =====================================================
@@ -1354,6 +1468,40 @@ const Events = () => {
           </div>
 
 
+          {/* RATE-REMINDER: attended, finished, not yet rated */}
+
+          {pendingFeedback.length > 0 && (
+            <div className="app-card mb-5 border-[#bcddeb] bg-[#e8f5fb]/60 dark:bg-transparent">
+              <p className="text-sm font-black text-[#073c57] dark:text-slate-100">
+                Rate the events you attended
+              </p>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Your 1-5 ratings are what feed the student satisfaction
+                scores in club analytics.
+              </p>
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {pendingFeedback.slice(0, 5).map((event) => (
+                  <li key={event._id}>
+                    <button
+                      type="button"
+                      onClick={() => openRating(event)}
+                      className="filter-pill hover:border-[#145f82]"
+                      title={
+                        event.club?.clubName
+                          ? `${event.club.clubName} - ${new Date(event.date).toLocaleDateString()}`
+                          : undefined
+                      }
+                    >
+                      <Star size={12} className="mr-1 inline" />
+                      {event.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+
           {/* EVENTS */}
 
           {filteredEvents.length > 0 ? (
@@ -1623,13 +1771,39 @@ const Events = () => {
 
                         {attended && (
 
-                          <div className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-green-100 text-green-700 font-bold px-4 py-3">
+                          <div className="flex flex-1 items-center gap-2">
 
-                            <CheckCircle
-                              size={18}
-                            />
+                            <div className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-green-100 text-green-700 font-bold px-4 py-3">
 
-                            Attended
+                              <CheckCircle
+                                size={18}
+                              />
+
+                              Attended
+
+                            </div>
+
+                            {status ===
+                              'Completed' && (
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openRating(
+                                    event
+                                  )
+                                }
+                                className="btn-secondary flex items-center gap-2"
+                              >
+                                <Star size={15} />
+                                {myFeedbackByEvent[
+                                  String(event._id)
+                                ]
+                                  ? 'Edit rating'
+                                  : 'Rate'}
+                              </button>
+
+                            )}
 
                           </div>
 
@@ -1775,6 +1949,93 @@ const Events = () => {
         event={checkinTicketEvent}
         onClose={() => setCheckinTicketEvent(null)}
       />
+
+      {/* RATE-EVENT MODAL */}
+
+      {rateTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !submittingRating && setRateTarget(null)}
+        >
+          <div
+            className="modal-card w-full max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="eyebrow">Event feedback</p>
+                <h3 className="text-lg font-black text-[#073c57] dark:text-slate-100">
+                  {rateTarget.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRateTarget(null)}
+                className="text-slate-400 hover:text-slate-600"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="mt-4 flex items-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setRatingValue(star)}
+                  aria-label={`${star} star${star > 1 ? 's' : ''}`}
+                  className="p-1"
+                >
+                  <Star
+                    size={30}
+                    className={
+                      star <= ratingValue
+                        ? 'fill-[#c2703d] text-[#c2703d]'
+                        : 'text-slate-300 dark:text-slate-600'
+                    }
+                  />
+                </button>
+              ))}
+              <span className="ml-2 text-xs text-slate-500">
+                {ratingValue ? `${ratingValue}/5` : 'Tap a star'}
+              </span>
+            </div>
+
+            <label className="mt-4 flex flex-col gap-1">
+              <span className="field-label">
+                Comment (optional)
+              </span>
+              <textarea
+                className="field min-h-[90px]"
+                maxLength={500}
+                value={ratingComment}
+                onChange={(e) => setRatingComment(e.target.value)}
+                placeholder="What did you enjoy, or what could be better?"
+              />
+            </label>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRateTarget(null)}
+                className="btn-soft"
+                disabled={submittingRating}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitRating}
+                className="btn-primary flex items-center gap-2"
+                disabled={submittingRating}
+              >
+                {submittingRating ? 'Saving...' : 'Submit rating'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         isOpen={Boolean(pendingAction)}

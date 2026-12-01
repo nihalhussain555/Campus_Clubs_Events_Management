@@ -378,6 +378,7 @@ const Navbar = () => {
         { to: '/events', label: 'Events' },
         { to: '/calendar', label: 'Calendar' },
         { to: '/leaderboard', label: 'Leaderboard' },
+        { to: '/analytics', label: 'Analytics' },
           ...(user?.role === 'admin'
             ? [
                 { to: '/admin', label: 'Admin'}

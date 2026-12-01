@@ -626,4 +626,51 @@ export const externalEventAPI = {
     api.delete(`/external-events/${id}/bookmark`)
 };
 
+// =====================================================
+// EVENT FEEDBACK API
+// =====================================================
+
+// 1-5 star ratings students leave for events they actually attended. This is
+// the only source behind the satisfaction pillar of club performance.
+export const feedbackAPI = {
+  submit: (payload) => api.post('/feedback', payload),
+
+  mine: () => api.get('/feedback/mine'),
+
+  pending: () => api.get('/feedback/pending'),
+
+  forEvent: (eventId) => api.get(`/feedback/event/${eventId}`),
+
+  remove: (id) => api.delete(`/feedback/${id}`)
+};
+
+// =====================================================
+// CLUB PERFORMANCE ANALYTICS API
+// =====================================================
+
+// Filters are { from, to, semester, academicYear, category, clubIds }.
+export const analyticsAPI = {
+  getMeta: () => api.get('/analytics/meta'),
+
+  // Admin / club leader: full rankings with internals for own clubs.
+  getRankings: (params) => api.get('/analytics/rankings', { params }),
+
+  // Any signed-in user: rank, score and pillar points only.
+  getPublic: (params) => api.get('/analytics/public', { params }),
+
+  getClubDetail: (clubId, params) =>
+    api.get(`/analytics/clubs/${clubId}`, { params }),
+
+  compareClubs: (clubIds, params = {}) =>
+    api.get('/analytics/clubs/compare', {
+      params: { ...params, clubIds: clubIds.join(',') }
+    }),
+
+  exportCsv: (params) =>
+    api.get('/analytics/export/csv', { params, responseType: 'blob' }),
+
+  exportPdf: (params) =>
+    api.get('/analytics/export/pdf', { params, responseType: 'blob' })
+};
+
 export default api;
