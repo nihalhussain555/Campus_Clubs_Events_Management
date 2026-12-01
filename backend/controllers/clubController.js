@@ -1,7 +1,18 @@
 import Club from '../models/Club.js';
 import User from '../models/User.js';
 import Event from '../models/Event.js';
+import MembershipLog from '../models/MembershipLog.js';
 import { announce } from '../services/announcementService.js';
+
+// Membership history powers the analytics growth charts, but a logging failure
+// must never block joining or leaving, so writes are best-effort.
+const logMembershipChange = async (clubId, userId, action) => {
+  try {
+    await MembershipLog.create({ club: clubId, user: userId, action });
+  } catch (error) {
+    console.error('Membership log error:', error);
+  }
+};
 
 // =====================================================
 // CREATE CLUB - ADMIN ONLY
@@ -25,6 +36,8 @@ export const createClub = async (req, res) => {
     });
 
     await club.save();
+
+    await logMembershipChange(club._id, req.user.id, 'joined');
 
     const populatedClub = await Club.findById(club._id)
       .populate('admin', 'name email')
@@ -204,6 +217,7 @@ export const deleteClub = async (req, res) => {
 
     // Delete club
     await Club.findByIdAndDelete(club._id);
+    await MembershipLog.deleteMany({ club: club._id });
 
     res.status(200).json({
       message: 'Club deleted successfully'
@@ -318,6 +332,8 @@ export const joinClub = async (req, res) => {
       }
     );
 
+    await logMembershipChange(club._id, req.user.id, 'joined');
+
     const updatedClub = await Club.findById(club._id)
       .populate('admin', 'name email')
       .populate('members', 'name email');
@@ -373,6 +389,8 @@ export const leaveClub = async (req, res) => {
         }
       }
     );
+
+    await logMembershipChange(club._id, req.user.id, 'left');
 
     res.status(200).json({
       message: 'Left club successfully'
