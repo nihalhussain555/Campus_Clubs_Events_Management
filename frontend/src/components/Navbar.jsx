@@ -1248,6 +1248,27 @@ const Navbar = () => {
 
                 </button>
 
+                {/* CALENDAR */}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+
+                      closeMenu();
+
+                      navigate(
+                        '/calendar'
+                      );
+
+                    }}
+
+                className="btn-secondary w-full">
+
+                    <Calendar size={16} />
+
+                    Calendar
+
+                  </button>
 
                 <button
                   type="button"
