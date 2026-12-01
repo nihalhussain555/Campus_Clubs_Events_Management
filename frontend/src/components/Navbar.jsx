@@ -1005,6 +1005,29 @@ const Navbar = () => {
 
                   </button>
 
+                  {/* CALENDAR */}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+
+                      closeMenu();
+
+                      navigate(
+                        '/calendar'
+                      );
+
+                    }}
+
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-[#e8f5fb] hover:text-[#145f82]"
+                  >
+
+                    <Calendar size={16} />
+
+                    Calendar
+
+                  </button>
+
 
                   {/* ADMIN */}
 
