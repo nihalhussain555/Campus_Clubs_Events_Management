@@ -15,7 +15,8 @@ import {
   Sun,
   Moon,
   HelpCircle,
-  GraduationCap
+  GraduationCap,
+  Calendar 
 } from 'lucide-react';
 
 import api, {
