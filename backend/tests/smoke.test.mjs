@@ -22,6 +22,15 @@ process.env.GROQ_API_KEY = '';
 // setting allows rather than testing the limiter's arithmetic.
 process.env.SIGNUP_RATE_LIMIT_PER_HOUR = '500';
 
+// The campus routing proxy is pointed at a closed port so these tests exercise
+// the documented offline fallback instead of a public OSRM instance. env.js
+// reads both at import time, which is why they are set here.
+if (!process.env.OSRM_BASE_URL) {
+  process.env.OSRM_BASE_URL = 'https://127.0.0.1:9/no-router';
+}
+process.env.CAMPUS_MAP_CENTER = '12.9721,77.5946';
+process.env.CAMPUS_MAP_ZOOM = '17';
+
 const { MongoMemoryServer } = await import('mongodb-memory-server');
 const mongod = await MongoMemoryServer.create();
 process.env.MONGO_URI = mongod.getUri('campus_clubs_test');
@@ -4699,6 +4708,626 @@ await test('leaving a club logs the departure', async () => {
     }),
     'the departure was not logged'
   );
+});
+
+// ---------------------------------------------------------------- campus map
+
+// The map's contract is "show what is actually stored". These tests hold that
+// line: placements come from a link or an exact venue name, anything else is
+// reported as unplaced, and directions never invent a distance.
+
+await test('campus meta needs a session', async () => {
+  assert.equal((await call('GET', '/campus/meta')).status, 401);
+});
+
+let campusLibrary = null;
+
+await test('campus meta publishes the server catalogue and limits', async () => {
+  const { status, data } = await call('GET', '/campus/meta', {
+    token: student.token,
+  });
+
+  assert.equal(status, 200);
+  assert.ok(
+    data.categories.some((category) => category.id === 'club_space'),
+    'club activity spaces are missing from the catalogue'
+  );
+  assert.equal(data.limits.nameMax, 120);
+  assert.match(data.coordinateHint, /latitude between -90 and 90/);
+  assert.deepEqual(data.view.center, { lat: 12.9721, lng: 77.5946 });
+  assert.equal(data.view.zoom, 17);
+  assert.equal(data.routing.profile, 'foot');
+});
+
+await test('students and leaders cannot write locations', async () => {
+  const payload = {
+    name: 'Sneak Storage',
+    category: 'facility',
+    latitude: 12.97,
+    longitude: 77.59
+  };
+
+  assert.equal(
+    (await call('POST', '/campus/locations', { token: student.token, body: payload })).status,
+    403
+  );
+  assert.equal(
+    (await call('POST', '/campus/locations', { token: leader.token, body: payload })).status,
+    403
+  );
+});
+
+await test('a location is refused without coordinates', async () => {
+  const { status, data } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: { name: 'Nowhere Hall', category: 'seminar_hall' },
+  });
+
+  assert.equal(status, 400);
+  assert.equal(data.field, 'latitude');
+});
+
+await test('coordinates outside the earth are rejected', async () => {
+  const { status, data } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Off Planet',
+      category: 'facility',
+      latitude: 120,
+      longitude: 77.6
+    },
+  });
+
+  assert.equal(status, 400);
+  assert.match(data.message, /between -90 and 90/);
+});
+
+await test('null island is rejected instead of mapped', async () => {
+  const { status } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Null Island',
+      category: 'facility',
+      latitude: 0,
+      longitude: 0
+    },
+  });
+
+  assert.equal(status, 400, 'a 0,0 pin is a mistake, not a campus location');
+});
+
+await test('only a real image reference is stored', async () => {
+  const { status, data } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Bad Image Hall',
+      category: 'seminar_hall',
+      latitude: 12.971,
+      longitude: 77.593,
+      image: 'javascript:alert(1)'
+    },
+  });
+
+  assert.equal(status, 400);
+  assert.equal(data.field, 'image');
+});
+
+await test('admin can add a campus location', async () => {
+  const { status, data } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Central Library',
+      code: 'LIB',
+      category: 'library',
+      description: 'Four floors, quiet zone on the top floor.',
+      latitude: 12.9721,
+      longitude: 77.5946,
+      facilities: 'Reading rooms, Wi-Fi, reading rooms',
+      clubs: [clubId],
+      image: 'data:image/png;base64,QUJDRA=='
+    },
+  });
+
+  assert.equal(status, 201, JSON.stringify(data));
+  assert.equal(data.location.code, 'LIB');
+  assert.equal(data.location.visible, true);
+  assert.deepEqual(
+    data.location.facilities,
+    ['Reading rooms', 'Wi-Fi'],
+    'facilities should be trimmed and de-duplicated'
+  );
+  assert.equal(data.location.clubs[0].clubName, 'Robotics Club');
+
+  campusLibrary = data.location;
+});
+
+await test('location names stay unique however the spaces fall', async () => {
+  const { status, data } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: '  central   LIBRARY ',
+      category: 'library',
+      latitude: 12.9722,
+      longitude: 77.5947
+    },
+  });
+
+  assert.equal(status, 409, 'whitespace cannot smuggle in a duplicate venue');
+  assert.match(data.message, /already/i);
+});
+
+await test('an unknown club cannot be attached to a location', async () => {
+  const { status, data } = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Games Room',
+      category: 'club_space',
+      latitude: 12.9725,
+      longitude: 77.595,
+      clubs: ['000000000000000000000000']
+    },
+  });
+
+  assert.equal(status, 400);
+  assert.equal(data.field, 'clubs');
+});
+
+await test('a hidden location is stored but kept from students', async () => {
+  const hidden = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Basement Store',
+      category: 'facility',
+      latitude: 12.9723,
+      longitude: 77.5941,
+      visible: false
+    },
+  });
+
+  assert.equal(hidden.status, 201);
+
+  const asStudent = await call('GET', '/campus/locations', {
+    token: student.token,
+  });
+
+  assert.equal(asStudent.status, 200);
+  assert.ok(
+    !asStudent.data.locations.some((item) => item.name === 'Basement Store'),
+    'a hidden place leaked to a student'
+  );
+  assert.equal(asStudent.data.includesHidden, false);
+
+  const asAdmin = await call('GET', '/campus/locations?all=true', {
+    token: admin.token,
+  });
+
+  assert.equal(asAdmin.data.includesHidden, true);
+  assert.ok(
+    asAdmin.data.locations.some((item) => item.name === 'Basement Store'),
+    'the admin list should include unpublished places'
+  );
+});
+
+await test('an event linked to a location is placed by that link', async () => {
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Robot Drive Practice',
+      description: 'Rehearsal on the library lawn.',
+      date: future(48),
+      endDate: future(50),
+      location: 'Somewhere Unlisted',
+      club: clubId,
+      campusLocation: campusLibrary.id
+    },
+  });
+
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const placed = feed.data.events.find(
+    (event) => event.id === String(created.data.event._id)
+  );
+
+  assert.ok(placed, 'the linked event is missing from the map feed');
+  // The stored link outranks the free-text venue.
+  assert.equal(placed.venueSource, 'link');
+  assert.equal(placed.locationName, 'Central Library');
+});
+
+await test('an exact venue name match places an older event', async () => {
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Readers Circle',
+      description: 'Quiet reading.',
+      date: future(72),
+      endDate: future(73),
+      location: ' central   LIBRARY',
+      club: clubId
+    },
+  });
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const placed = feed.data.events.find(
+    (event) => event.id === String(created.data.event._id)
+  );
+
+  assert.ok(placed, 'the venue text names a location exactly');
+  assert.equal(placed.venueSource, 'name');
+});
+
+await test('a venue that matches nothing is reported, not guessed', async () => {
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Rooftop Jam',
+      description: 'Music on the roof.',
+      date: future(96),
+      endDate: future(98),
+      location: 'Terrace Deck',
+      club: clubId
+    },
+  });
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const unplaced = feed.data.unplacedEvents.find(
+    (event) => event.id === String(created.data.event._id)
+  );
+
+  assert.ok(unplaced, 'an unmapped venue should surface in unplacedEvents');
+  assert.equal(unplaced.reason, 'unmapped-venue');
+  assert.ok(
+    unplaced.reasonText,
+    'every reason needs an explanation the UI can show'
+  );
+  assert.ok(
+    !feed.data.events.some((event) => event.title === 'Rooftop Jam'),
+    'nothing may be placed by a similar-sounding name'
+  );
+});
+
+await test('a hidden venue takes its event off the map', async () => {
+  const hidden = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Annex Room',
+      category: 'seminar_hall',
+      latitude: 12.9726,
+      longitude: 77.5944,
+      visible: false
+    },
+  });
+
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Staff Review',
+      description: 'Internal.',
+      date: future(120),
+      endDate: future(121),
+      location: 'Annex Room',
+      club: clubId,
+      campusLocation: hidden.data.location.id
+    },
+  });
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const unplaced = feed.data.unplacedEvents.find(
+    (event) => event.id === String(created.data.event._id)
+  );
+
+  assert.equal(unplaced?.reason, 'hidden-venue');
+  assert.ok(
+    !feed.data.locations.some((location) => location.name === 'Annex Room'),
+    'the hidden location itself must stay off the map'
+  );
+});
+
+await test('a cancelled event never reaches the map', async () => {
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Cancelled Meet',
+      description: 'Called off.',
+      date: future(24),
+      endDate: future(25),
+      location: 'Central Library',
+      club: clubId,
+      campusLocation: campusLibrary.id
+    },
+  });
+
+  await Event.findByIdAndUpdate(created.data.event._id, {
+    $set: { status: 'cancelled' }
+  });
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+
+  assert.ok(
+    !feed.data.events.some((event) => event.title === 'Cancelled Meet')
+  );
+  assert.ok(
+    !feed.data.unplacedEvents.some((event) => event.title === 'Cancelled Meet')
+  );
+});
+
+await test('completed events drop out of the window', async () => {
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Last Week Workshop',
+      description: 'Already ran.',
+      date: past(96),
+      endDate: past(94),
+      location: 'Central Library',
+      club: clubId,
+      campusLocation: campusLibrary.id
+    },
+  });
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+
+  assert.ok(
+    !feed.data.events.some((event) => event.title === 'Last Week Workshop'),
+    'a finished event should leave the map without a manual cleanup'
+  );
+});
+
+await test('the map feed clamps its own window', async () => {
+  const short = await call('GET', '/campus/map?days=0', { token: student.token });
+  const long = await call('GET', '/campus/map?days=9999', {
+    token: student.token,
+  });
+
+  assert.equal(short.data.window.days, 1);
+  assert.equal(long.data.window.days, 365);
+});
+
+await test('the feed bounds cover every mapped place', async () => {
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const [southWest, northEast] = feed.data.bounds;
+
+  assert.ok(
+    campusLibrary.latitude >= southWest[0] &&
+      campusLibrary.latitude <= northEast[0] &&
+      campusLibrary.longitude >= southWest[1] &&
+      campusLibrary.longitude <= northEast[1],
+    'fitBounds would miss the library'
+  );
+});
+
+await test('the venue queue offers an exact match but applies nothing', async () => {
+  const queue = await call('GET', '/campus/venue-queue', { token: admin.token });
+  const item = queue.data.queue.find((entry) => entry.title === 'Rooftop Jam');
+
+  assert.ok(item, 'the unmapped event is missing from the queue');
+  assert.equal(item.suggestedLocationId, null, 'no name match exists yet');
+  assert.equal(
+    queue.data.queue.find((entry) => entry.title === 'Readers Circle')
+      .suggestedLocationId,
+    campusLibrary.id,
+    'an exact venue name should be suggested'
+  );
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  assert.ok(
+    feed.data.unplacedEvents.some((event) => event.title === 'Rooftop Jam'),
+    'listing a suggestion must not place the event'
+  );
+});
+
+await test('an unrelated student cannot assign a venue', async () => {
+  const queue = await call('GET', '/campus/venue-queue', { token: admin.token });
+  const item = queue.data.queue.find((entry) => entry.title === 'Rooftop Jam');
+
+  const { status } = await call('PUT', '/campus/venue', {
+    token: other.token,
+    body: { eventId: item.id, locationId: campusLibrary.id },
+  });
+
+  assert.equal(status, 403);
+});
+
+await test('assigning a venue puts the event on the map', async () => {
+  const queue = await call('GET', '/campus/venue-queue', { token: admin.token });
+  const item = queue.data.queue.find((entry) => entry.title === 'Rooftop Jam');
+
+  const assigned = await call('PUT', '/campus/venue', {
+    token: admin.token,
+    body: { eventId: item.id, locationId: campusLibrary.id },
+  });
+
+  assert.equal(assigned.status, 200, JSON.stringify(assigned.data));
+  assert.equal(assigned.data.event.locationVisible, true);
+
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const placed = feed.data.events.find((event) => event.id === item.id);
+
+  assert.equal(placed.venueSource, 'link');
+  assert.equal(placed.locationId, campusLibrary.id);
+});
+
+await test('detaching a venue leaves the text venue intact', async () => {
+  const feed = await call('GET', '/campus/map', { token: student.token });
+  const placed = feed.data.events.find(
+    (event) => event.title === 'Rooftop Jam'
+  );
+
+  const detached = await call('PUT', '/campus/venue', {
+    token: admin.token,
+    body: { eventId: placed.id, locationId: null },
+  });
+
+  assert.equal(detached.status, 200);
+  assert.equal(detached.data.event.campusLocation, null);
+
+  const fresh = await call('GET', `/events/${placed.id}`, {
+    token: student.token,
+  });
+
+  assert.equal(
+    fresh.data.event.location,
+    'Terrace Deck',
+    'detaching must not rewrite the venue an organiser typed'
+  );
+});
+
+await test('a partial update can hide a location', async () => {
+  const { status, data } = await call(
+    'PUT',
+    `/campus/locations/${campusLibrary.id}`,
+    { token: admin.token, body: { visible: false } }
+  );
+
+  assert.equal(status, 200);
+  assert.equal(data.location.visible, false);
+  assert.equal(data.location.name, 'Central Library');
+
+  // Put it back so the remaining assertions read against a published map.
+  await call('PUT', `/campus/locations/${campusLibrary.id}`, {
+    token: admin.token,
+    body: { visible: true }
+  });
+});
+
+await test('an edit cannot take another location name', async () => {
+  const other = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Sports Ground',
+      category: 'sports_ground',
+      latitude: 12.9731,
+      longitude: 77.5955
+    },
+  });
+
+  const clash = await call(
+    'PUT',
+    `/campus/locations/${other.data.location.id}`,
+    { token: admin.token, body: { name: 'Central Library' } }
+  );
+
+  assert.equal(clash.status, 409);
+
+  // A location may be saved with its own unchanged name.
+  const same = await call(
+    'PUT',
+    `/campus/locations/${other.data.location.id}`,
+    { token: admin.token, body: { name: 'Sports Ground' } }
+  );
+
+  assert.equal(same.status, 200, 're-saving a name must not be a conflict');
+});
+
+await test('a malformed location id is rejected', async () => {
+  assert.equal(
+    (await call('PUT', '/campus/locations/not-an-object-id', {
+      token: admin.token,
+      body: { name: 'Whatever' }
+    })).status,
+    400
+  );
+});
+
+await test('deleting a location detaches its events', async () => {
+  const doomed = await call('POST', '/campus/locations', {
+    token: admin.token,
+    body: {
+      name: 'Temporary Tent',
+      category: 'facility',
+      latitude: 12.9735,
+      longitude: 77.594
+    },
+  });
+
+  const created = await call('POST', '/events', {
+    token: admin.token,
+    body: {
+      title: 'Tent Sale',
+      description: 'Fundraising.',
+      date: future(150),
+      endDate: future(152),
+      location: 'Temporary Tent',
+      club: clubId,
+      campusLocation: doomed.data.location.id
+    },
+  });
+
+  const removed = await call(
+    'DELETE',
+    `/campus/locations/${doomed.data.location.id}`,
+    { token: admin.token }
+  );
+
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.detachedEvents, 1);
+
+  const fresh = await call('GET', `/events/${created.data.event._id}`, {
+    token: student.token,
+  });
+
+  assert.equal(fresh.data.event.campusLocation ?? null, null);
+});
+
+await test('directions validate both endpoints', async () => {
+  const missing = await call('POST', '/campus/route', {
+    token: student.token,
+    body: { origin: { latitude: 12.97, longitude: 77.59 } },
+  });
+
+  assert.equal(missing.status, 400);
+  assert.equal(missing.data.field, 'origin');
+
+  const bad = await call('POST', '/campus/route', {
+    token: student.token,
+    body: {
+      origin: { latitude: 12.97, longitude: 77.59 },
+      destination: { latitude: 999, longitude: 77.6 }
+    },
+  });
+
+  assert.equal(bad.status, 400);
+  assert.equal(bad.data.field, 'destination');
+});
+
+await test('a route to the same place reports no walk', async () => {
+  const { status, data } = await call('POST', '/campus/route', {
+    token: student.token,
+    body: {
+      origin: { latitude: 12.9721, longitude: 77.5946 },
+      destination: { latitude: 12.9721, longitude: 77.5946 }
+    },
+  });
+
+  assert.equal(status, 200);
+  assert.equal(data.samePoint, true);
+  assert.equal(data.straightLine.distanceMeters, 0);
+});
+
+await test('directions fall back honestly when no router answers', async () => {
+  const { status, data } = await call('POST', '/campus/route', {
+    token: student.token,
+    body: {
+      origin: { latitude: 12.9721, longitude: 77.5946 },
+      destination: { latitude: 12.9731, longitude: 77.5955 }
+    },
+  });
+
+  assert.equal(status, 200, 'an unreachable router is a result, not an error');
+  assert.equal(data.routed, false);
+  assert.ok(!data.route, 'no route may be invented');
+  assert.ok(
+    data.straightLine.distanceMeters > 0,
+    'the straight-line distance is real geometry'
+  );
+  assert.match(
+    data.straightLine.basis,
+    /straight-line/i,
+    'the fallback must label what the figures are'
+  );
+  assert.match(data.message, /straight-line only/i);
+  assert.ok(data.external.google && data.external.osm, 'hand off to a nav app');
 });
 
 // ---------------------------------------------------------------- summary

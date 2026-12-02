@@ -23,6 +23,7 @@ const AccountSettings = lazy(() => import('./pages/AccountSettings'));
 const Certificates = lazy(() => import('./pages/Certificates'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Calendar = lazy(() => import('./pages/Calendar'));
+const CampusMap = lazy(() => import('./pages/CampusMap'));
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const ClubAnalytics = lazy(() => import('./pages/ClubAnalytics'));
 const ClubDetailAnalytics = lazy(() => import('./pages/ClubDetailAnalytics'));
@@ -114,6 +115,14 @@ function App() {
           <Route path="/leaderboard" element={
             <ProtectedRoute>
               <Leaderboard />
+            </ProtectedRoute>
+          } />
+
+          {/* Campus map. Routed for every signed-in role - the API decides
+              which locations are visible and who may edit them. */}
+          <Route path="/campus-map" element={
+            <ProtectedRoute>
+              <CampusMap />
             </ProtectedRoute>
           } />
 

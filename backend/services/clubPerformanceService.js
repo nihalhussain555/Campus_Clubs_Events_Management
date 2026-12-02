@@ -111,7 +111,7 @@ const buildWindow = async ({ from, to, category, clubIds }) => {
   ] = await Promise.all([
     // Events are fetched whole (fields only) because completion must be derived
     // from endDate vs now - the stored status enum is only reliable for
-    // 'cancelled', matching getCurrentStatus() in eventController.
+    // 'cancelled', matching getCurrentStatus() in utils/eventStatus.js.
     Event.find({ club: { $in: ids }, date: windowMatch })
       .select(
         'club date endDate status capacity registeredStudents participants'

@@ -607,3 +607,151 @@ button:disabled {
 .dark .hover\:border-gray-300:hover {
   border-color: var(--line);
 }
+
+/* =====================================================
+   CAMPUS MAP (Leaflet)
+   The library brings its own class names, so the pieces that have to match the
+   design system are restyled here rather than with inline styles. See
+   pages/CampusMap.jsx and utils/campusMap.js.
+   ===================================================== */
+
+/* Leaflet puts its panes at z-index 400-700 and the navbar sits at 40, so the
+   map is given its own stacking context. Without this the zoom control and the
+   attribution float over the header and its dropdowns. */
+.campus-map {
+  position: relative;
+  z-index: 0;
+  min-height: 380px;
+  background: var(--soft);
+  font: inherit;
+}
+
+.campus-map .leaflet-container {
+  font-family: inherit;
+}
+
+/* L.divIcon always carries .leaflet-div-icon, which draws a white box with a
+   grey border behind the custom pin. */
+.leaflet-div-icon.campus-pin-wrap {
+  background: transparent;
+  border: 0;
+}
+
+.campus-pin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: var(--pin, #073c57);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.28);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* The tail. Drawn with borders instead of rotating the whole pin so the label
+   and the event badge stay upright. */
+.campus-pin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  transform: translateX(-50%);
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid var(--pin, #073c57);
+}
+
+.campus-pin i {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+}
+
+.campus-pin-badge {
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: #b42318;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.campus-pin-wrap.is-active .campus-pin {
+  transform: scale(1.12);
+  box-shadow:
+    0 0 0 4px rgba(20, 95, 130, 0.22),
+    0 10px 20px rgba(15, 23, 42, 0.3);
+}
+
+.campus-endpoint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: #073c57;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.3);
+}
+
+.campus-endpoint[data-role="end"] {
+  background: #b42318;
+}
+
+.campus-map .leaflet-bar {
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+}
+
+.campus-map .leaflet-bar a {
+  background: var(--panel);
+  color: var(--ink);
+  border-bottom-color: var(--line);
+}
+
+.campus-map .leaflet-bar a:hover {
+  background: var(--blue-soft);
+  color: var(--blue-strong);
+}
+
+.campus-map .leaflet-control-attribution {
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.campus-map .leaflet-control-attribution a {
+  color: var(--blue-strong);
+}
+
+/* Dark tiles. The basemap is OpenStreetMap's own and has no dark variant, so the
+   tile pane alone is inverted; markers, popups and controls keep their colours
+   because they live in other panes. */
+.dark .campus-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(190deg) brightness(0.94) contrast(0.92)
+    saturate(0.72);
+}
+
+.dark .campus-map .leaflet-control-attribution {
+  background: rgba(10, 18, 26, 0.78);
+}

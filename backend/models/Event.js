@@ -32,6 +32,19 @@ const eventSchema = new mongoose.Schema(
       trim: true
     },
 
+    // The campus place this event is held in, when an admin has mapped one.
+    // Coordinates live on that document, so an event never stores its own
+    // latitude - one edit moves every event attached to a building.
+    //
+    // The free-text `location` above is left untouched by this link: organisers
+    // write useful detail into it ("Seminar Hall 1, Block C") that a building
+    // record cannot improve on. The map shows both.
+    campusLocation: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CampusLocation',
+      default: null
+    },
+
     category: {
       type: String,
       default: 'General',

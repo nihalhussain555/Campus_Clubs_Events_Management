@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -44,6 +44,7 @@ import LoadingScreen from '../components/LoadingScreen';
 import Toast from '../components/Toast';
 import ConfirmDialog from '../components/ConfirmDialog';
 import AnalyticsCharts from '../components/AnalyticsCharts';
+import CampusLocationManager from '../components/CampusLocationManager';
 import { getEventStatus } from '../utils/eventStatus';
 import { withInstantTimes } from '../utils/eventTime';
 import { ACTIVITY_OPTIONS } from '../utils/activityTypes';
@@ -216,8 +217,27 @@ const blobErrorMessage = async (error, fallback) => {
   return data?.message || fallback;
 };
 
+// The ?tab= deep link is checked against this list so an unknown value lands on
+// the dashboard instead of a blank panel.
+const TAB_IDS = new Set([
+  'dashboard',
+  'users',
+  'clubs',
+  'events',
+  'notifications',
+  'support',
+  'gamification',
+  'campus'
+]);
+
 const AdminPanel = () => {
-  const [activeTab, setActiveTab] = useState('dashboard');
+  // A deep link such as /admin?tab=campus opens the matching section, so the
+  // campus map page can hand an administrator straight to the venue queue.
+  const [searchParams] = useSearchParams();
+
+  const [activeTab, setActiveTab] = useState(() =>
+    TAB_IDS.has(searchParams.get('tab')) ? searchParams.get('tab') : 'dashboard'
+  );
 
   const [users, setUsers] = useState([]);
   const [clubs, setClubs] = useState([]);
@@ -1609,6 +1629,11 @@ const AdminPanel = () => {
       id: 'gamification',
       label: 'Gamification',
       icon: Trophy,
+    },
+    {
+      id: 'campus',
+      label: 'Campus map',
+      icon: MapPin,
     },
   ];
 
@@ -5234,6 +5259,17 @@ const AdminPanel = () => {
               )}
 
             </section>
+          )}
+
+          {/* ==================================================
+              CAMPUS MAP
+          ================================================== */}
+
+          {activeTab === 'campus' && (
+            <CampusLocationManager
+              clubs={clubs}
+              onNotify={(message, type) => setToast({ message, type })}
+            />
           )}
 
         </div>

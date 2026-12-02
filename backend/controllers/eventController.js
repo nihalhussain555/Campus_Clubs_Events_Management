@@ -4,6 +4,7 @@ import Certificate from '../models/Certificate.js';
 import Attendance from '../models/Attendance.js';
 import User from '../models/User.js';
 import Club from '../models/Club.js';
+import CampusLocation from '../models/CampusLocation.js';
 
 import {
   issueCertificate
@@ -27,6 +28,8 @@ import { isActivityType } from '../config/xpRules.js';
 
 import { canManageEvent, canManageClub } from '../middleware/permissions.js';
 
+import { getCurrentStatus } from '../utils/eventStatus.js';
+
 
 // =====================================================
 // HELPERS
@@ -37,27 +40,30 @@ const getUserId = (req) => {
 };
 
 
-const getCurrentStatus = (
-  event,
-  cancelled = event.status === 'cancelled'
-) => {
-  if (cancelled) {
-    return 'cancelled';
+// A mapped campus place, if the caller named one. Checked here rather than left
+// to mongoose so a stale or hand-typed id answers with a readable 400 instead of
+// a CastError, and so an event can never point at a building that is not there.
+const resolveCampusLocation = async (value) => {
+  if (value === undefined) return { keep: true };
+  if (value === null || value === '') return { keep: false, id: null };
+
+  if (typeof value !== 'string' || !mongoose.isValidObjectId(value)) {
+    return {
+      error: 'Campus location must be a place chosen from the campus map'
+    };
   }
 
-  const now = new Date();
-  const start = new Date(event.date);
-  const end = new Date(event.endDate);
+  const exists = await CampusLocation.exists({ _id: value });
 
-  if (now < start) {
-    return 'upcoming';
+  if (!exists) {
+    return {
+      error:
+        'That campus location no longer exists. Pick a place from the map ' +
+        'or leave it unset.'
+    };
   }
 
-  if (now >= start && now <= end) {
-    return 'ongoing';
-  }
-
-  return 'completed';
+  return { keep: false, id: value };
 };
 
 
@@ -75,6 +81,7 @@ export const createEvent = async (req, res) => {
       date,
       endDate,
       location,
+      campusLocation,
       category,
       club,
       capacity,
@@ -135,12 +142,23 @@ export const createEvent = async (req, res) => {
       });
     }
 
+    const venue = await resolveCampusLocation(campusLocation);
+
+    if (venue.error) {
+      return res.status(400).json({
+        success: false,
+        message: venue.error,
+        field: 'campusLocation'
+      });
+    }
+
     const event = await Event.create({
       title: title.trim(),
       description: description.trim(),
       date: startDate,
       endDate: finishDate,
       location: location?.trim() || 'TBD',
+      campusLocation: venue.keep ? null : venue.id,
       category: category?.trim() || 'General',
       club,
       capacity: Number(capacity) || 100,
@@ -370,6 +388,7 @@ export const updateEvent = async (req, res) => {
       date,
       endDate,
       location,
+      campusLocation,
       category,
       club,
       capacity,
@@ -422,6 +441,16 @@ export const updateEvent = async (req, res) => {
       }
     }
 
+    const venue = await resolveCampusLocation(campusLocation);
+
+    if (venue.error) {
+      return res.status(400).json({
+        success: false,
+        message: venue.error,
+        field: 'campusLocation'
+      });
+    }
+
     event.title = title ?? event.title;
     event.description = description ?? event.description;
     event.date = startDate;
@@ -429,6 +458,12 @@ export const updateEvent = async (req, res) => {
     event.location = location ?? event.location;
     event.category = category ?? event.category;
     event.club = club ?? event.club;
+
+    // Only touched when the caller actually sent the key, so an edit that
+    // changes the date never detaches a mapped venue.
+    if (!venue.keep) {
+      event.campusLocation = venue.id;
+    }
 
     // Points are stamped at verification time, so changing the activity type
     // later only affects students who check in from now on.

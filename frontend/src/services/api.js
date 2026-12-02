@@ -673,4 +673,46 @@ export const analyticsAPI = {
     api.get('/analytics/export/pdf', { params, responseType: 'blob' })
 };
 
+// =====================================================
+// CAMPUS MAP API
+// =====================================================
+
+// Physical places on campus, and the events that sit in them. Search and
+// filtering happen in the browser against one /map payload, so the read endpoints
+// take no filter parameters - opening the map and refreshing it are the only
+// requests a browsing student makes.
+export const campusAPI = {
+  // Categories, form limits, the opening view and whether a routing service is
+  // configured. The admin form builds itself from this.
+  getMeta: () => api.get('/campus/meta'),
+
+  // Everything the map draws: visible locations plus the events placed in them,
+  // and the upcoming events that could not be placed.
+  getMap: (params) => api.get('/campus/map', { params }),
+
+  // Plain location list. ?all=true is honoured for admins only.
+  listLocations: (params) => api.get('/campus/locations', { params }),
+
+  // Admin only.
+  createLocation: (payload) => api.post('/campus/locations', payload),
+
+  updateLocation: (id, payload) =>
+    api.put(`/campus/locations/${id}`, payload),
+
+  removeLocation: (id) => api.delete(`/campus/locations/${id}`),
+
+  // Admin only: upcoming events with no place on the map, each with the venue
+  // text the organiser typed and the match the feed would have made.
+  getVenueQueue: (params) => api.get('/campus/venue-queue', { params }),
+
+  // Admin, or the leader running that event. locationId: null detaches it.
+  assignVenue: (payload) => api.put('/campus/venue', payload),
+
+  // Walking directions between two points, proxied to a pedestrian-profile
+  // routing engine. Resolves with routed:false and a labelled straight-line
+  // distance when the engine is unreachable - never with invented numbers.
+  getRoute: (payload) => api.post('/campus/route', payload)
+};
+
+
 export default api;

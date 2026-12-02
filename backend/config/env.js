@@ -70,6 +70,54 @@ export const SIGNUP_RATE_LIMIT_PER_HOUR = Math.min(
   Math.max(5, Number(process.env.SIGNUP_RATE_LIMIT_PER_HOUR) || 60)
 );
 
+// Walking directions between campus buildings are proxied rather than called
+// from the browser, so one key/quota is shared, the origin stays the API's own,
+// and a routing outage degrades into the documented fallback instead of a CORS
+// error in the console.
+//
+// The default is OpenStreetMap's public "routed-foot" instance, which loads a
+// pedestrian graph and therefore returns real walking durations. It is rate
+// limited and intended for light use. Self-host OSRM and point this at it for
+// anything heavier.
+//
+// Keep the URL on a FOOT-profile server: the request path asks OSRM for the
+// `foot` profile, but router.project-osrm.org answers that path from its
+// driving graph, so a switch to it would label car journeys as walks.
+export const OSRM_BASE_URL = (
+  process.env.OSRM_BASE_URL || 'https://routing.openstreetmap.de/routed-foot'
+).replace(/\/+$/, '');
+
+// A hung third-party router must not hold an API worker open, so the proxy gives
+// up and returns the straight-line fallback instead.
+export const ROUTING_TIMEOUT_MS = Math.min(
+  15000,
+  Math.max(1000, Number(process.env.ROUTING_TIMEOUT_MS) || 6000)
+);
+
+// The map's opening view before any location exists to fit to. Deliberately
+// unset by default: guessing centre coordinates for a campus the deployment owns
+// would put a confident, wrong map in front of every student. Until an admin
+// adds locations (or sets this), the page opens on a wide view and says so.
+// Format: "lat,lng", e.g. "12.9716,77.5946".
+const parseCenter = (value) => {
+  if (typeof value !== 'string') return null;
+
+  const [lat, lng] = value.split(',').map((part) => Number(part.trim()));
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat === 0 && lng === 0) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+
+  return { lat, lng };
+};
+
+export const CAMPUS_MAP_CENTER = parseCenter(process.env.CAMPUS_MAP_CENTER);
+
+export const CAMPUS_MAP_ZOOM = Math.min(
+  19,
+  Math.max(1, Number(process.env.CAMPUS_MAP_ZOOM) || 16)
+);
+
 export const assertProductionConfig = () => {
   if (!isProduction) return;
 

@@ -105,3 +105,44 @@ export const gamificationWriteLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: 'Too many award requests. Please try again later.' },
 });
+
+// The campus map refetches its feed when filters change, and a whole cohort
+// opens it around the same announcement. Read-only and small payloads, so the
+// budget is roomier than the leaderboard's.
+export const campusReadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 600,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many map requests. Please slow down.' },
+});
+
+// Creating a location is a rare admin action, and the body may carry an inline
+// image, so repeats cost real storage.
+export const campusWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    message: 'Too many location updates. Please try again later.',
+  },
+});
+
+// Each routing call asks a third-party service to do pathfinding on our behalf,
+// and that service rate limits by source address - so a client hammering the
+// proxy gets the whole campus blocked. The cap sits below the public OSRM
+// instance's own allowance and above what a person panning between buildings
+// can produce.
+export const routeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    message:
+      'Directions are rate limited. Please wait a moment before asking for ' +
+      'another route.',
+  },
+});
+

@@ -15,6 +15,7 @@ import helpRoutes from './routes/helpRoutes.js';
 import externalEventRoutes from './routes/externalEventRoutes.js';
 import feedbackRoutes from './routes/feedbackRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
+import campusRoutes from './routes/campusRoutes.js';
 import { sanitizeRequest } from './middleware/sanitize.js';
 
 const app = express();
@@ -65,6 +66,7 @@ app.use('/api/help', helpRoutes);
 app.use('/api/external-events', externalEventRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/campus', campusRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: 'Route not found' });

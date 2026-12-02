@@ -377,6 +377,9 @@ const Navbar = () => {
       ? [
         { to: '/clubs', label: 'Clubs' },
         { to: '/events', label: 'Events' },
+        // Short label: this bar already carries seven pills on desktop, and
+        // the mobile drawer reuses the same list.
+        { to: '/campus-map', label: 'Map' },
         { to: '/leaderboard', label: 'Leaderboard' },
         { to: '/analytics', label: 'Analytics' },
           ...(user?.role === 'admin'
