@@ -246,6 +246,7 @@ const Register = () => {
   const panelRef = useRef(null);
   const firstPaint = useRef(true);
   const redirectTimer = useRef(null);
+  const savingDraft = useRef(true);
 
   // The catalogue lives on the server so the list cannot be widened from the
   // browser. It is fetched before anyone has credentials.
@@ -267,6 +268,8 @@ const Register = () => {
   }, []);
 
   useEffect(() => {
+    if (!savingDraft.current) return;
+
     const draft = Object.fromEntries(
       DRAFT_FIELDS.map((field) => [field, form[field]])
     );
@@ -419,6 +422,11 @@ const Register = () => {
 
       // Nothing from the wizard is left behind: the draft goes with the
       // tab, and the secrets are dropped from memory as soon as they are spent.
+      // The ref stops the write-back: wiping the secrets below re-renders the
+      // form, and the persistence effect would otherwise restore the draft it
+      // has just deleted.
+      savingDraft.current = false;
+
       try {
         sessionStorage.removeItem(DRAFT_KEY);
       } catch {
@@ -571,6 +579,10 @@ const Register = () => {
                 className="hidden"
                 onChange={handlePicture}
                 disabled={pictureBusy}
+                aria-invalid={errors.profilePic ? 'true' : undefined}
+                aria-describedby={
+                  errors.profilePic ? 'profilePic-error' : undefined
+                }
               />
             </label>
 
@@ -587,7 +599,10 @@ const Register = () => {
         </div>
 
         {errors.profilePic ? (
-          <p className="mt-2 text-xs font-semibold text-red-600">
+          <p
+            id="profilePic-error"
+            className="mt-2 text-xs font-semibold text-red-600"
+          >
             {errors.profilePic}
           </p>
         ) : (
