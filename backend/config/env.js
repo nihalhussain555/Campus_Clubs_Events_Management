@@ -61,6 +61,15 @@ export const PASSWORD_SETUP_TOKEN_TTL =
 export const PASSWORD_RECOVERY_TOKEN_TTL =
   process.env.PASSWORD_RECOVERY_TOKEN_TTL || '15m';
 
+// How many accounts one address may open per hour. A campus signs its students
+// up from one shared address, so the default is deliberately loose and can be
+// raised per deployment; the clamp only stops a typo from removing the limit
+// altogether or locking the college out.
+export const SIGNUP_RATE_LIMIT_PER_HOUR = Math.min(
+  500,
+  Math.max(5, Number(process.env.SIGNUP_RATE_LIMIT_PER_HOUR) || 60)
+);
+
 export const assertProductionConfig = () => {
   if (!isProduction) return;
 

@@ -29,7 +29,8 @@ import {
   loginLimiter,
   passwordSetupLimiter,
   recoveryStartLimiter,
-  recoveryAnswerLimiter
+  recoveryAnswerLimiter,
+  signupLimiter
 } from '../middleware/rateLimiters.js';
 
 const router = express.Router();
@@ -42,6 +43,7 @@ const router = express.Router();
 // Register new student
 router.post(
   '/signup',
+  signupLimiter,
   signup
 );
 

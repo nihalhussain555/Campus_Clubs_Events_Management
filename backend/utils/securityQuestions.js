@@ -34,6 +34,21 @@ export const SECURITY_QUESTIONS = [
   {
     id: 'first_phone',
     label: 'What was the model of your first mobile phone?'
+  },
+  // Appended rather than swapped in: every id above is already on live accounts
+  // as a bcrypt hash tied to that exact question, so removing one would leave
+  // its owner unable to recover their password.
+  {
+    id: 'childhood_nickname',
+    label: 'What was your childhood nickname?'
+  },
+  {
+    id: 'childhood_food',
+    label: 'What was your favourite childhood food?'
+  },
+  {
+    id: 'first_club',
+    label: 'What was the first club you joined?'
   }
 ];
 

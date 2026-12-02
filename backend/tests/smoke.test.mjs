@@ -17,6 +17,11 @@ process.env.JWT_SECRET = 'test-secret-not-used-in-production';
 // assistant's offline branch is what these tests cover.
 process.env.GROQ_API_KEY = '';
 
+// Every fixture in this file is created through signup, which is rate limited
+// per address. The suite runs from one address, so it gets the widest budget the
+// setting allows rather than testing the limiter's arithmetic.
+process.env.SIGNUP_RATE_LIMIT_PER_HOUR = '500';
+
 const { MongoMemoryServer } = await import('mongodb-memory-server');
 const mongod = await MongoMemoryServer.create();
 process.env.MONGO_URI = mongod.getUri('campus_clubs_test');
@@ -77,16 +82,31 @@ const SELF_SERVICE_PW = 'Secret123!';
 const FIXTURE_QUESTION = 'first_pet';
 const FIXTURE_ANSWER = 'Biscuit';
 
+// Signup now takes the whole register wizard - personal, academic and account -
+// so the fixtures build one complete, valid body and each test overrides only
+// the field it is about to break. A counter supplies the register number
+// because those must be unique across accounts, which an email-derived value
+// could not promise once two fixtures share a prefix.
+let registerSeq = 0;
+
+const signupBody = (overrides = {}) => ({
+  name: 'Fresh Student',
+  email: `student${++registerSeq}@test.dev`,
+  phone: '+92 300 1234567',
+  studentId: `SMOKE${String(registerSeq).padStart(4, '0')}`,
+  department: 'Computer Science',
+  course: 'BS Software Engineering',
+  year: '3rd Year',
+  password: SELF_SERVICE_PW,
+  termsAccepted: true,
+  securityQuestion: FIXTURE_QUESTION,
+  securityAnswer: FIXTURE_ANSWER,
+  ...overrides
+});
+
 const makeUser = async (name, email, role) => {
   const signup = await call('POST', '/auth/signup', {
-    body: {
-      name,
-      email,
-      password: SELF_SERVICE_PW,
-      department: 'CSE',
-      securityQuestion: FIXTURE_QUESTION,
-      securityAnswer: FIXTURE_ANSWER
-    },
+    body: signupBody({ name, email, department: 'CSE' }),
   });
   assert.equal(signup.status, 201, `signup failed for ${email}`);
 
@@ -684,10 +704,221 @@ await test('operator injection in login is stripped, not executed', async () => 
 });
 
 await test('duplicate email is rejected at signup', async () => {
-  const { status } = await call('POST', '/auth/signup', {
-    body: { name: 'Copy', email: 'sam@test.dev', password: 'Secret123!' },
+  const { status, data } = await call('POST', '/auth/signup', {
+    body: signupBody({ name: 'Copy', email: 'sam@test.dev' }),
   });
   assert.equal(status, 400);
+  assert.equal(data.field, 'email', 'the rejection did not name the email field');
+  assert.match(data.message, /already registered/i);
+});
+
+// ---------------------------------------------------------------- registration wizard fields
+
+await test('signup requires the academic block', async () => {
+  const emails = [];
+
+  for (const field of ['department', 'course', 'year']) {
+    const email = `missing${field}@test.dev`;
+    emails.push(email);
+
+    const { status, data } = await call('POST', '/auth/signup', {
+      body: signupBody({ email, [field]: '' }),
+    });
+
+    assert.equal(status, 400, `signup accepted a missing ${field}`);
+    assert.equal(
+      data.field,
+      field,
+      `the ${field} rejection did not name the field`
+    );
+  }
+
+  assert.equal(
+    await User.countDocuments({ email: { $in: emails } }),
+    0,
+    'a rejected signup still wrote a user'
+  );
+});
+
+await test('signup validates the register number format', async () => {
+  for (const bad of ['ab', 'x'.repeat(21), '<script>', 'FA22;DROP']) {
+    const { status, data } = await call('POST', '/auth/signup', {
+      body: signupBody({ studentId: bad }),
+    });
+
+    assert.equal(status, 400, `signup accepted register number "${bad}"`);
+    assert.equal(data.field, 'studentId');
+  }
+});
+
+await test('signup rejects a register number another account already holds', async () => {
+  const taken = await call('POST', '/auth/signup', {
+    body: signupBody({ name: 'First Holder', email: 'regfirst@test.dev' }),
+  });
+
+  assert.equal(taken.status, 201, taken.data?.message);
+
+  const register = taken.data.user.studentId;
+
+  // Case and stray outer spacing are what two people typing the same number on
+  // different keyboards actually differ by.
+  const variants = [register.toLowerCase(), `  ${register}  `];
+
+  for (const [index, variant] of variants.entries()) {
+    const clash = await call('POST', '/auth/signup', {
+      body: signupBody({
+        name: 'Second Holder',
+        email: `regclash${index}@test.dev`,
+        studentId: variant
+      })
+    });
+
+    assert.equal(
+      clash.status,
+      400,
+      `a duplicate register number was accepted: "${variant}"`
+    );
+    assert.equal(clash.data.field, 'studentId');
+    assert.match(clash.data.message, /register number/i);
+  }
+
+  assert.equal(
+    await User.countDocuments({ email: { $regex: '^regclash' } }),
+    0,
+    'a duplicate was written anyway'
+  );
+});
+
+await test('signup validates the phone number and stores it normalised', async () => {
+  for (const bad of ['12345', 'not-a-phone', '1'.repeat(20)]) {
+    const { status, data } = await call('POST', '/auth/signup', {
+      body: signupBody({ phone: bad }),
+    });
+
+    assert.equal(status, 400, `signup accepted phone "${bad}"`);
+    assert.equal(data.field, 'phone');
+  }
+
+  const created = await call('POST', '/auth/signup', {
+    body: signupBody({ email: 'phoneok@test.dev', phone: '0300-123 4567' }),
+  });
+
+  assert.equal(created.status, 201, created.data?.message);
+  assert.equal(
+    created.data.user.phone,
+    '03001234567',
+    'the stored number kept its formatting characters'
+  );
+});
+
+await test('signup requires the terms to be accepted', async () => {
+  for (const termsAccepted of [false, undefined, 'yes']) {
+    const { status, data } = await call('POST', '/auth/signup', {
+      body: signupBody({ email: `terms${String(termsAccepted)}.test.dev`, termsAccepted }),
+    });
+
+    assert.equal(
+      status,
+      400,
+      `signup accepted termsAccepted=${String(termsAccepted)}`
+    );
+    assert.equal(data.field, 'termsAccepted');
+  }
+});
+
+await test('signup never grants a role the request asked for', async () => {
+  for (const role of ['admin', 'club_leader']) {
+    const created = await call('POST', '/auth/signup', {
+      body: signupBody({ email: `role${role}@test.dev`, role }),
+    });
+
+    assert.equal(created.status, 201, created.data?.message);
+    assert.equal(created.data.user.role, 'student', `${role} was granted`);
+    assert.equal(
+      (await User.findById(created.data.user.id)).role,
+      'student',
+      `${role} reached the database`
+    );
+  }
+});
+
+await test('signup validates a profile picture and keeps it off the hash fields', async () => {
+  const malformed = await call('POST', '/auth/signup', {
+    body: signupBody({ email: 'picbad@test.dev', profilePic: 'javascript:alert(1)' }),
+  });
+
+  assert.equal(malformed.status, 400, 'a non-image profile picture was stored');
+
+  const oversized = await call('POST', '/auth/signup', {
+    body: signupBody({
+      email: 'picbig@test.dev',
+      profilePic: 'data:image/png;base64,' + 'A'.repeat(1_010_000)
+    }),
+  });
+
+  assert.equal(oversized.status, 413, 'an oversized image slipped through');
+
+  const accepted = await call('POST', '/auth/signup', {
+    body: signupBody({
+      email: 'picok@test.dev',
+      profilePic: 'data:image/png;base64,iVBORw0KGgo='
+    }),
+  });
+
+  assert.equal(accepted.status, 201, accepted.data?.message);
+
+  const stored = await User.findById(accepted.data.user.id);
+
+  assert.equal(
+    stored.profilePic,
+    'data:image/png;base64,iVBORw0KGgo=',
+    'a valid profile picture was not saved'
+  );
+});
+
+await test('the new security questions are offered and stored', async () => {
+  const { data } = await call('GET', '/auth/security-questions');
+
+  const ids = data.questions.map((question) => question.id);
+
+  // Appended to the existing catalogue: accounts already hold an answer hash
+  // tied to one of the older ids, so none of those may disappear.
+  for (const existing of [
+    'first_school',
+    'favourite_teacher',
+    'childhood_city',
+    'best_friend',
+    'first_pet',
+    'favorite_book',
+    'grandmother_name',
+    'first_phone'
+  ]) {
+    assert.ok(ids.includes(existing), `${existing} was dropped from the list`);
+  }
+
+  for (const added of ['childhood_nickname', 'childhood_food', 'first_club']) {
+    assert.ok(ids.includes(added), `${added} is not offered`);
+  }
+
+  const created = await call('POST', '/auth/signup', {
+    body: signupBody({
+      email: 'newquestion@test.dev',
+      securityQuestion: 'first_club',
+      securityAnswer: 'Robotics Club'
+    }),
+  });
+
+  assert.equal(created.status, 201, created.data?.message);
+
+  const stored = await User.findById(created.data.user.id).select(
+    '+securityAnswerHash'
+  );
+
+  assert.equal(stored.securityQuestion, 'first_club');
+  assert.ok(
+    !/robotics/i.test(JSON.stringify(stored.toObject())),
+    'the answer is stored in plain text'
+  );
 });
 
 await test('club with events cannot be deleted out from under them', async () => {
@@ -3794,10 +4025,12 @@ await test('the question catalogue is public and fixed', async () => {
 });
 
 await test('signup requires a recovery question and a usable answer', async () => {
+  // Complete apart from the question, so each rejection below is about the
+  // question and not about some other required field.
   const baseBody = {
+    ...signupBody(),
     name: 'Question Needed',
-    email: 'questionneeded@test.dev',
-    password: SELF_SERVICE_PW
+    email: 'questionneeded@test.dev'
   };
 
   const noQuestion = await call('POST', '/auth/signup', { body: baseBody });

@@ -22,6 +22,17 @@ import {
 } from '../utils/passwordPolicy.js';
 import { generateTemporaryPassword } from '../utils/tempPassword.js';
 import {
+  emailFailure,
+  nameFailure,
+  normalizePhone,
+  normalizeRegisterNumber,
+  phoneFailure,
+  profilePicFailure,
+  registerNumberFailure,
+  registerNumberFilter,
+  TERMS_REQUIREMENT_TEXT
+} from '../utils/registrationPolicy.js';
+import {
   SECURITY_QUESTIONS,
   isSecurityQuestion,
   normalizeSecurityAnswer,
@@ -92,6 +103,19 @@ const authUserPayload = (user) => ({
 // =====================================================
 // USER SIGNUP
 // =====================================================
+// Step 2 of registration. Section is deliberately absent: it is optional and
+// departments that do not use sections must not be forced to invent one.
+const REQUIRED_ACADEMIC_FIELDS = [
+  ['department', 'Please enter your department'],
+  ['course', 'Please enter your degree or course'],
+  ['year', 'Please enter your current academic year']
+];
+
+// Registration is a long form, so a rejection names the input it came from and
+// the wizard marks that field instead of only showing a banner.
+const fieldError = (res, field, message) =>
+  res.status(400).json({ message, field });
+
 export const signup = async (req, res) => {
   try {
     const {
@@ -108,50 +132,100 @@ export const signup = async (req, res) => {
       section,
       semester,
       dob,
+      profilePic,
+      termsAccepted,
       securityQuestion,
       securityAnswer
     } = req.body;
 
-    if (
-      typeof name !== 'string' ||
-      typeof email !== 'string' ||
-      typeof password !== 'string' ||
-      !name.trim() ||
-      !email.trim() ||
-      !password
-    ) {
-      return res.status(400).json({
-        message: 'Please provide all required fields'
-      });
+    const nameProblem = nameFailure(name);
+
+    if (nameProblem) {
+      return fieldError(res, 'name', nameProblem);
+    }
+
+    const emailProblem = emailFailure(email);
+
+    if (emailProblem) {
+      return fieldError(res, 'email', emailProblem);
+    }
+
+    if (typeof password !== 'string' || !password) {
+      return fieldError(res, 'password', 'Please choose a password');
     }
 
     if (!isStrongPassword(password)) {
-      return res.status(400).json({ message: PASSWORD_REQUIREMENT_TEXT });
+      return fieldError(res, 'password', PASSWORD_REQUIREMENT_TEXT);
+    }
+
+    const phoneProblem = phoneFailure(phone);
+
+    if (phoneProblem) {
+      return fieldError(res, 'phone', phoneProblem);
+    }
+
+    const registerProblem = registerNumberFailure(studentId);
+
+    if (registerProblem) {
+      return fieldError(res, 'studentId', registerProblem);
+    }
+
+    for (const [field, message] of REQUIRED_ACADEMIC_FIELDS) {
+      if (typeof req.body[field] !== 'string' || !req.body[field].trim()) {
+        return fieldError(res, field, message);
+      }
+    }
+
+    const pictureProblem = profilePicFailure(profilePic);
+
+    if (pictureProblem) {
+      return res.status(pictureProblem.status).json({
+        message: pictureProblem.message,
+        field: 'profilePic'
+      });
+    }
+
+    // Checked server-side rather than trusted from the form: the checkbox is
+    // what the student agreed to, so an API call that skips it must fail.
+    if (termsAccepted !== true) {
+      return fieldError(res, 'termsAccepted', TERMS_REQUIREMENT_TEXT);
     }
 
     // The recovery question is part of registration, not an optional extra: an
     // account that never chose one has no answer hash to verify later, so it
     // could not recover a forgotten password at all.
     if (!isSecurityQuestion(securityQuestion)) {
-      return res.status(400).json({
-        message: 'Please choose a security question'
-      });
+      return fieldError(res, 'securityQuestion', 'Please choose a security question');
     }
 
     const answerFailure = securityAnswerFailure(securityAnswer);
 
     if (answerFailure) {
-      return res.status(400).json({ message: answerFailure });
+      return fieldError(res, 'securityAnswer', answerFailure);
     }
 
-    const existingUser = await User.findOne({
-      email: email.toLowerCase().trim()
-    });
+    const normalizedEmail = email.toLowerCase().trim();
+    const normalizedRegister = normalizeRegisterNumber(studentId);
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
 
     if (existingUser) {
-      return res.status(400).json({
-        message: 'Email already registered'
-      });
+      return fieldError(res, 'email', 'Email already registered');
+    }
+
+    // A register number identifies the student at check-in and on the
+    // leaderboard, so two accounts cannot share one.
+    const duplicateRegister = await User.findOne(
+      registerNumberFilter(normalizedRegister)
+    ).select('_id');
+
+    if (duplicateRegister) {
+      return fieldError(
+        res,
+        'studentId',
+        'That register number is already linked to an account. If it is yours, ' +
+          'recover the password instead of registering again.'
+      );
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -171,20 +245,33 @@ export const signup = async (req, res) => {
     // Admin role should be assigned separately.
     const userData = {
       name: name.trim(),
-      email: email.toLowerCase().trim(),
+      email: normalizedEmail,
       password: hashedPassword,
       role: 'student',
-      studentId,
-      department,
-      course,
-      phone,
-      address,
-      year,
-      section,
-      semester,
+      studentId: normalizedRegister,
+      department: department.trim(),
+      course: course.trim(),
+      year: year.trim(),
+      phone: normalizePhone(phone),
       securityQuestion,
       securityAnswerHash: hashedAnswer
     };
+
+    if (section && section.trim()) {
+      userData.section = section.trim();
+    }
+
+    if (address && String(address).trim()) {
+      userData.address = String(address).trim();
+    }
+
+    if (semester && String(semester).trim()) {
+      userData.semester = String(semester).trim();
+    }
+
+    if (profilePic) {
+      userData.profilePic = profilePic;
+    }
 
     if (gender) {
       userData.gender = gender;
@@ -495,22 +582,57 @@ export const updateProfile = async (req, res) => {
       return res.status(400).json({ message: 'Name cannot be empty' });
     }
 
-    if (updates.profilePic !== undefined && updates.profilePic !== '') {
-      const pic = String(updates.profilePic);
-      const isInlineImage = /^data:image\/(png|jpe?g|webp);base64,/i.test(pic);
-      const isRemoteImage = /^https?:\/\/\S+$/i.test(pic);
+    // Registration refuses a register number that is already taken, and the
+    // guarantee is only worth having if editing the profile cannot reach one
+    // either. The caller's own record is excluded so saving without changing it
+    // still works.
+    if (
+      updates.studentId !== undefined &&
+      String(updates.studentId).trim()
+    ) {
+      const registerProblem = registerNumberFailure(updates.studentId);
 
-      if (!isInlineImage && !isRemoteImage) {
+      if (registerProblem) {
         return res.status(400).json({
-          message: 'Profile picture must be a PNG, JPG or WEBP image'
+          message: registerProblem,
+          field: 'studentId'
         });
       }
 
-      // Inline images live on the user document, so they are capped well below
-      // the request body limit instead of letting a client fill the database.
-      if (isInlineImage && pic.length > 1_000_000) {
-        return res.status(413).json({
-          message: 'Profile picture is too large. Please choose a smaller image.'
+      const taken = await User.findOne({
+        ...registerNumberFilter(updates.studentId),
+        _id: { $ne: userId }
+      }).select('_id');
+
+      if (taken) {
+        return res.status(400).json({
+          message:
+            'That register number belongs to another account. Check the number ' +
+            'or contact an administrator if you believe it is yours.',
+          field: 'studentId'
+        });
+      }
+
+      updates.studentId = normalizeRegisterNumber(updates.studentId);
+    }
+
+    if (updates.phone !== undefined && String(updates.phone).trim()) {
+      const phoneProblem = phoneFailure(updates.phone);
+
+      if (phoneProblem) {
+        return res.status(400).json({ message: phoneProblem, field: 'phone' });
+      }
+
+      updates.phone = normalizePhone(updates.phone);
+    }
+
+    if (updates.profilePic !== undefined && updates.profilePic !== '') {
+      const pictureProblem = profilePicFailure(updates.profilePic);
+
+      if (pictureProblem) {
+        return res.status(pictureProblem.status).json({
+          message: pictureProblem.message,
+          field: 'profilePic'
         });
       }
     }

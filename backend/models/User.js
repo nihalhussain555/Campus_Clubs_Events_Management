@@ -159,6 +159,16 @@ const userSchema = new mongoose.Schema({
 userSchema.index({ department: 1 });
 userSchema.index({ role: 1, department: 1 });
 
+// Registration and profile editing both look a register number up to reject a
+// duplicate before writing it.
+//
+// Deliberately not unique: accounts created before this field was collected can
+// hold any value, including empty or repeated ones, and a unique index would
+// make the collection unbuildable until that data is cleaned. The duplicate
+// rule is enforced where those existing values can be seen - see
+// registerNumberFilter in utils/registrationPolicy.js.
+userSchema.index({ studentId: 1 });
+
 // True while an admin-issued temporary password is still usable. Records that
 // predate the field have no expiry, so they are treated as ordinary accounts
 // rather than locked ones.

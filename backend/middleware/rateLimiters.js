@@ -1,5 +1,7 @@
 import rateLimit from 'express-rate-limit';
 
+import { SIGNUP_RATE_LIMIT_PER_HOUR } from '../config/env.js';
+
 // Credential stuffing wants many attempts per minute, so login gets a tight
 // budget while signup and profile reads stay comfortable for normal use.
 export const loginLimiter = rateLimit({
@@ -17,6 +19,21 @@ export const authLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: { message: 'Too many requests. Please try again later.' },
+});
+
+// Registration is open and writes a document plus two bcrypt hashes, so it is
+// both a spam target and a CPU cost. Tunable because an address here is usually
+// a whole campus's shared egress - see SIGNUP_RATE_LIMIT_PER_HOUR.
+export const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: SIGNUP_RATE_LIMIT_PER_HOUR,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    message:
+      'Too many accounts are being created from here. Please try again later, ' +
+      'or ask an administrator to open your account if this is unexpected.',
+  },
 });
 
 // The setup endpoint accepts a token that a legitimate holder may need to
