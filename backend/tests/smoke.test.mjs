@@ -813,16 +813,21 @@ await test('signup validates the phone number and stores it normalised', async (
 
 await test('signup requires the terms to be accepted', async () => {
   for (const termsAccepted of [false, undefined, 'yes']) {
+    const email = `terms${String(termsAccepted)}@test.dev`;
     const { status, data } = await call('POST', '/auth/signup', {
-      body: signupBody({ email: `terms${String(termsAccepted)}.test.dev`, termsAccepted }),
+      body: signupBody({ email, termsAccepted }),
     });
 
     assert.equal(
       status,
       400,
-      `signup accepted termsAccepted=${String(termsAccepted)}`
+      `signup accepted termsAccepted=${String(termsAccepted)}: ${JSON.stringify(data)}`
     );
-    assert.equal(data.field, 'termsAccepted');
+    assert.equal(
+      data.field,
+      'termsAccepted',
+      `email=${email} body=${JSON.stringify(data)}`
+    );
   }
 });
 
@@ -4030,7 +4035,9 @@ await test('signup requires a recovery question and a usable answer', async () =
   const baseBody = {
     ...signupBody(),
     name: 'Question Needed',
-    email: 'questionneeded@test.dev'
+    email: 'questionneeded@test.dev',
+    securityQuestion: undefined,
+    securityAnswer: undefined
   };
 
   const noQuestion = await call('POST', '/auth/signup', { body: baseBody });

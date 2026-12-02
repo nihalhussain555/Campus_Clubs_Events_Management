@@ -27,6 +27,7 @@ import {
   passwordStrength
 } from '../utils/passwordPolicy';
 import PasswordRules from '../components/PasswordRules';
+import PasswordStrength from '../components/PasswordStrength';
 import Toast from '../components/Toast';
 
 const STEPS = [
@@ -556,24 +557,7 @@ const ForgotPassword = () => {
         </div>
 
         {/* STRENGTH METER */}
-        <div className="mt-3 flex items-center gap-2">
-          <div className="xp-track flex-1">
-            <div
-              className="xp-fill"
-              style={{
-                width: `${strength.percent}%`,
-                background: strength.color
-              }}
-            />
-          </div>
-
-          <span
-            className="whitespace-nowrap text-xs font-bold"
-            style={{ color: strength.color }}
-          >
-            {strength.label}
-          </span>
-        </div>
+        <PasswordStrength value={newPwd} className="mt-3" />
 
         <PasswordRules value={newPwd} className="mt-4" />
       </div>

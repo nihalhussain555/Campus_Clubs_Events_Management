@@ -89,6 +89,37 @@ export const profilePicFailure = (value) => {
 export const TERMS_REQUIREMENT_TEXT =
   'Please accept the terms and privacy notice to create your account';
 
+// Mirrors utils/securityQuestions.js on the server. The answer is only ever
+// sent for hashing, so the form needs the length rules and nothing else.
+export const SECURITY_ANSWER_MIN_LENGTH = 3;
+export const SECURITY_ANSWER_MAX_BYTES = 72;
+
+export const normalizeSecurityAnswer = (value) =>
+  typeof value === 'string'
+    ? value.trim().toLowerCase().replace(/\s+/g, ' ')
+    : '';
+
+export const securityAnswerFailure = (value) => {
+  const answer = normalizeSecurityAnswer(value);
+
+  if (answer.length < SECURITY_ANSWER_MIN_LENGTH) {
+    return `The security answer must be at least ${SECURITY_ANSWER_MIN_LENGTH} characters`;
+  }
+
+  // bcrypt reads the first 72 bytes and ignores the rest, so a longer answer
+  // would quietly match a shorter one.
+  const bytes =
+    typeof TextEncoder === 'function'
+      ? new TextEncoder().encode(answer).length
+      : answer.length;
+
+  if (bytes > SECURITY_ANSWER_MAX_BYTES) {
+    return 'The security answer must be 72 bytes or fewer';
+  }
+
+  return null;
+};
+
 // College addresses are not restricted to one domain - the platform already has
 // accounts on several - so only the shape is checked, as everywhere else that
 // validates an address here.
