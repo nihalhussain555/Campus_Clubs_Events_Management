@@ -94,10 +94,10 @@ const About = () => {
           <div className="page-container">
             <div className="grid gap-4 text-center sm:grid-cols-2 lg:grid-cols-4">
               {[
-                ['500+', 'Active clubs'],
-                ['10K+', 'Student members'],
-                ['2K+', 'Events hosted'],
-                ['50K+', 'Registrations'],
+                ['50+', 'Active clubs'],
+                ['1K+', 'Student members'],
+                ['200+', 'Events hosted'],
+                ['5K+', 'Registrations'],
               ].map(([value, label]) => (
                 <div key={label} className="metric-card">
                   <p className="text-4xl font-black text-[#145f82]">{value}</p>
