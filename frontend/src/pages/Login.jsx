@@ -279,7 +279,7 @@ const Login = () => {
 
         {/* FORGOT PASSWORD */}
         <p className="mt-5 text-right text-sm font-semibold text-slate-600">
-          {/* Forgot your password? */}
+          
 
           <button
             type="button"

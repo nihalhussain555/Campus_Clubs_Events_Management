@@ -1,10 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  ArrowLeft,
-  CheckCircle2,
-  Eye,
-  EyeOff,
+import { ArrowLeft, CheckCircle2, Eye, EyeOff,
   GraduationCap,
   HelpCircle,
   KeyRound,
