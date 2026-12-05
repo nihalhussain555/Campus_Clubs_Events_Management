@@ -4,11 +4,7 @@ import { ArrowLeft, CheckCircle2, Eye, EyeOff, GraduationCap, HelpCircle, KeyRou
   Mail,
   ShieldCheck
 } from 'lucide-react';
-import {
-  authAPI,
-  clearPasswordRecovery,
-  hasPasswordAnswerToken,
-  hasPasswordResetToken,
+import {  authAPI, clearPasswordRecovery, hasPasswordAnswerToken, hasPasswordResetToken,
   readRecoveryAccount,
   savePasswordAnswerToken,
   savePasswordResetToken,
