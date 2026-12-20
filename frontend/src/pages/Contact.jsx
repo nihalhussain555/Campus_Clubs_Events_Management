@@ -38,7 +38,7 @@ const Contact = () => {
 
   const contactCards = [
     [Mail, 'Email', ['support@campusclubs.com' ]],
-    [Phone, 'Phone', ['+91 1234567890', 'Mon - sat, 9:00 AM - 5:00 PM']],
+    [Phone, 'Phone', ['+91 1234567890', 'Mon - Sat, 9:00 AM - 5:00 PM']],
     [MapPin, 'Location', ['Campus Student Center']],
   ];
 
